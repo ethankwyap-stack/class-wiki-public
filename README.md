@@ -6,7 +6,7 @@
 ![Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-2ea44f)
 ![Runs](https://img.shields.io/badge/hosted-on%20my%20Mac-6f42c1)
 ![Cost](https://img.shields.io/badge/hosting-%240-success)
-![Tests](https://img.shields.io/badge/tests-104%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-105%20passing-brightgreen)
 
 Class Wiki is a local, NotebookLM-style workspace. You add a class, drop in your sources, and Claude writes an interlinked markdown wiki from them. The wiki follows [Andrej Karpathy's LLM-wiki pattern](https://github.com/Astro-Han/karpathy-llm-wiki). Every fact on a page must quote the source it came from, and an automatic checker tests this after each ingest. From the wiki, one command makes quizzes, flashcards, slides, audio overviews, mind maps, and exam prep.
 
@@ -39,6 +39,7 @@ My class material was spread across Canvas, slides and notebooks. NotebookLM's f
 | **Past test questions** | Upload old test or Canvas quiz questions (screenshots in a PDF work). Each question is filed under the concept it tests, and those concepts get more practice in your quizzes, asked the way your teacher asks. Wrong answer choices never become facts. |
 | **Quiz tab** | Tick lectures, readings or topics, or type your own, and make a quiz on just that. |
 | **Study Studio** | Quizzes, flashcards, slides, a 2-host audio overview, video, mind map, reports, comparison tables, and exam prep. One click each on the class page (**Study tools**), with a **Stop** button while it runs, or `/study` in Claude Code. Every output cites its wiki page. |
+| **Check with Grok** | After a blank-page recall or a summary, get a second opinion from Grok next to Claude's. Grok sees only that one page and your answer, runs in an empty temp folder with no tools and no web search, and uses your own `grok` CLI login, not a paid xAI API key. Added December 2026. |
 | **Weak spots** | Every quiz and flashcard answer is saved per wiki page. The class page lists your 5 weakest pages, and exam prep spends more time on them. |
 | **Sources** | A dropdown with every source by name, plus full-text search inside all of them. |
 | **Any device** | Open it on your phone or iPad through your own private Tailscale network. It is never on the public internet. |
@@ -65,9 +66,11 @@ flowchart LR
 
 Claude runs through the `claude` CLI that is already logged in on your Mac. It uses your Claude subscription, **not** a paid API key.
 
+The optional **Check with Grok** button runs the Grok Build `grok` CLI the same way: your own logged-in plan, one page per call, and no `XAI_API_KEY` passed through.
+
 ## Quick start
 
-**Requirements:** macOS, Python 3.9+, and a logged-in [Claude Code](https://claude.com/claude-code) CLI. YouTube links also need the `watch` Claude Code skill installed. Install the rest from Homebrew:
+**Requirements:** macOS, Python 3.9+, and a logged-in [Claude Code](https://claude.com/claude-code) CLI. YouTube links also need the `watch` Claude Code skill installed. The Grok button needs a logged-in `grok` CLI (optional). Install the rest from Homebrew:
 
 ```bash
 brew install poppler yt-dlp ffmpeg   # pdftotext, YouTube, video
@@ -168,17 +171,18 @@ The site is built for one person on one machine:
 - **Allow-listed reads.** Only `wiki/`, `raw/`, `studio/`, and `site/` are served. Code, config, and the inbox return 404.
 - **Safe uploads.** File names are sanitized, types are allow-listed, size is capped at 500 MB, and files are never overwritten. YouTube links are checked by host name.
 - **Constrained Claude.** Headless ingest runs may only read and write files in the project and the source folder being ingested. Study Studio runs get a short allow-list of shell commands, nothing more.
+- **Constrained Grok.** Each check sends one wiki page and your answer, never the whole wiki. Grok runs in a fresh temp folder that is deleted afterwards, with only a harmless tool on its allow-list and no web search. Only `PATH` and `HOME` reach it, so an API key in your shell cannot be billed. Turn off "Improve the model" in Grok's privacy settings before sending real notes.
 - **Sandboxed third-party code.** The upstream skill was vetted in Docker with `--network none`. Kokoro TTS only ever runs inside a container with no network.
 
 ## Testing
 
 ```bash
-python3 -m unittest discover tests                            # site + conversion + overlap (57 tests)
+python3 -m unittest discover tests                            # site + conversion + overlap (58 tests)
 cd .claude/skills/study-studio && python3 -m unittest discover tests   # study tools (47 tests)
 python3 .claude/skills/karpathy-llm-wiki/scripts/check_evidence.py .    # wiki lint → 0 evidence errors
 ```
 
-All tests use only the standard library. Claude and yt-dlp are stubbed, so no network is needed. The audio and video tests also need ffmpeg and a speech engine on the machine.
+All tests use only the standard library. Claude, Grok and yt-dlp are stubbed, so no network is needed. The audio and video tests also need ffmpeg and a speech engine on the machine.
 
 ## How I built it
 

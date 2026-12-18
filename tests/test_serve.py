@@ -333,6 +333,29 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(self.req("/api/grade", {"class": "mat-19a", "source": "wiki/mat-19a/limits.md", "kind": "rm", "text": "x"})[0], 400)
         self.assertEqual(self.req("/api/grade", {"class": "mat-19a", "source": "wiki/mat-19a/limits.md", "kind": "recall", "text": " "})[0], 400)
 
+    def test_grok_checks_one_page_without_a_paid_key(self):
+        other = self.root / "wiki/mat-19a/other-page.md"
+        other.write_text("# Other\n\nOTHERPAGE")
+        self.addCleanup(other.unlink)
+        # stand-in for grok: repeats the prompt file it was given, the key it can see and the folder it runs in
+        fake = ["sh", "-c", 'echo "VERDICT: right"; cat "$1"; echo "KEY=${XAI_API_KEY:-none}"; echo "DIR=$(pwd)"', "grok"]
+        ask = {"class": "mat-19a", "source": "wiki/mat-19a/limits.md", "kind": "recall", "text": "my recall"}
+        with mock.patch.object(serve, "GROK", fake), mock.patch.dict(os.environ, {"XAI_API_KEY": "xai-fake"}):
+            code, _, body = self.req("/api/grade-grok", ask)
+        d = json.loads(body)
+        self.assertEqual((code, d["ok"]), (200, True))
+        self.assertIn("my recall", d["feedback"])
+        self.assertIn("# Limits", d["feedback"])
+        self.assertNotIn("OTHERPAGE", d["feedback"])  # one page only, never the whole wiki
+        self.assertIn("KEY=none", d["feedback"])  # a key would bill per use; the plan does not
+        self.assertFalse(Path(d["feedback"].split("DIR=")[1].strip()).exists())  # temp folder, gone afterwards
+        with mock.patch.object(serve, "GROK", ["sh", "-c", "echo out of credits >&2; exit 1"]):
+            code, _, body = self.req("/api/grade-grok", ask)
+        self.assertEqual(code, 502)
+        self.assertIn("out of credits", str(body))
+        with mock.patch.object(serve, "GROK", ["no-such-grok"]):
+            self.assertEqual(self.req("/api/grade-grok", ask)[0], 502)
+
     def test_typed_answer_is_graded_on_the_idea_in_plain_text(self):  # "4x-4x is 0" was marked wrong for skipped steps
         seen = self.root / "prompt.txt"
         old, serve.CLAUDE = serve.CLAUDE, ["sh", "-c", f"cat > '{seen}'; printf 'VERDICT: right'"]

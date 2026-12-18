@@ -563,9 +563,9 @@ async function practice(path, slug) {
   const body = document.getElementById("body");
   body.insertAdjacentHTML("beforebegin", `<div class="practice" id="pr"><div class="row">
     <button data-k="recall">Recall from memory</button><button class="ghost" data-k="summary">Write a summary</button></div>
-    <p class="k" id="prnote">Recall = close the page and write all you remember. Claude shows what you missed. Uses your Claude plan.</p>
+    <p class="k" id="prnote">Recall = close the page and write all you remember. Claude or Grok shows what you missed. Grok gets this one page and your answer.</p>
     <div id="prwork" hidden><p id="prhelp"></p><textarea id="prtext"></textarea>
-      <div class="row"><button id="prcheck">Check with Claude</button><button class="ghost" id="prshow">Show the page</button></div></div>
+      <div class="row"><button id="prcheck">Check with Claude</button><button id="prgrok">Check with Grok</button><button class="ghost" id="prshow">Show the page</button></div></div>
     <div class="fb" id="prfb" hidden></div></div>`);
   const $ = id => document.getElementById(id), seen = "seen:" + path, recalled = "recalled:" + path;
   if (store.get(seen) && !(store.get(recalled) > store.get(seen))) {  // back to re-read without trying first
@@ -576,7 +576,7 @@ async function practice(path, slug) {
     recall: "The page is hidden. Write everything you remember about it. Mistakes are fine: they show you what to learn.",
     summary: "Write a summary in your own words: the question, the evidence, the conclusion. The page is hidden so you do not copy it.",
   };
-  let kind;
+  let kind, scored;
   const hide = on => { body.hidden = on; $("prwork").hidden = !on; };
   $("pr").querySelector(".row").onclick = e => {
     if (!(kind = e.target.dataset.k)) return;
@@ -584,19 +584,22 @@ async function practice(path, slug) {
     $("prhelp").textContent = HELP[kind]; $("prtext").value = ""; $("prtext").focus();
   };
   $("prshow").onclick = () => hide(false);
-  $("prcheck").onclick = async () => {
-    const text = $("prtext").value.trim(), b = $("prcheck");
+  const check = (b, ai, url) => async () => {
+    const text = $("prtext").value.trim();
     if (!text) return $("prtext").focus();
-    b.disabled = true; b.textContent = "Claude is checking…";
+    $("prcheck").disabled = $("prgrok").disabled = true; b.textContent = ai + " is checking…";
     try {
-      const d = await post("/api/grade", {class: slug, source: path, kind, text});
-      post("/api/score", {class: slug, source: path, ok: d.ok}).catch(() => {});
+      const d = await post(url, {class: slug, source: path, kind, text});
+      if (scored !== kind + text) post("/api/score", {class: slug, source: path, ok: d.ok}).catch(() => {});  // a second opinion is not a second try
+      scored = kind + text;
       if (kind === "recall") store.set(recalled, Date.now() + 1);
-      $("prfb").innerHTML = `<strong>${d.ok ? "Good." : "Not yet. Now compare with the page."}</strong>` + render(d.feedback);
+      $("prfb").innerHTML = `<strong>${ai}: ${d.ok ? "Good." : "Not yet. Now compare with the page."}</strong>` + render(d.feedback);
       $("prfb").hidden = false; body.hidden = false;
     } catch (x) { $("prfb").textContent = x.message; $("prfb").hidden = false; }
-    b.disabled = false; b.textContent = "Check with Claude";
+    $("prcheck").disabled = $("prgrok").disabled = false; b.textContent = "Check with " + ai;
   };
+  $("prcheck").onclick = check($("prcheck"), "Claude", "/api/grade");
+  $("prgrok").onclick = check($("prgrok"), "Grok", "/api/grade-grok");
 
   // Pre-test: a page you never practiced asks 3 questions first. Credit for trying, not for being right.
   const scores = await fetch(`/studio/${slug}/scores.json`).then(r => r.ok ? r.json() : {}).catch(() => ({}));

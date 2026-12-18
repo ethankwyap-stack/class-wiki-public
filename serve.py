@@ -5,7 +5,7 @@ Reads: only wiki/, raw/, studio/, site/. A plain .md link redirects into the vie
 Writes: add a class, upload files, add a YouTube link. Every upload queues `ingest.sh <class>`.
 Usage: serve.py [port]
 """
-import glob, json, os, queue, re, shutil, signal, subprocess, sys, threading, time
+import glob, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from datetime import date, datetime, timedelta
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +37,9 @@ INGEST = [str(ROOT / "ingest.sh")]
 STUDY = [str(ROOT / "study.sh")]
 # answer-only (no tools, no MCP, no CLAUDE.md/hooks); prompt on stdin
 CLAUDE = ["claude", "-p", "--model", "sonnet", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+# Grok on your own Grok plan (the `grok` CLI login), answer-only. Every --tools name must be real: one unknown name turns the whole list off.
+GROK = ["grok", "--no-auto-update", "--no-subagents", "--no-plan", "--no-memory", "--disable-web-search",
+        "--tools", "todo_write", "--permission-mode", "dontAsk", "--prompt-file"]
 GRADE = {  # /api/grade kinds (desirable difficulties, PSC 001)
     "answer": "Grade Ethan's typed answer to a quiz question. Right = he has the key idea of the expected answer; wording, "
               "form and order may differ. Do not require shown work or every step: a correct short answer is right. "
@@ -202,6 +205,7 @@ class Handler(SimpleHTTPRequestHandler):
         "/api/cancel": lambda h, b, s: h.cancel(s("class"), b.get("kind")),
         "/api/chat": lambda h, b, s: h.chat(s("class"), b.get("messages"), b.get("mode") == "quiz"),
         "/api/grade": lambda h, b, s: h.grade(s("class"), s("source"), s("kind"), b),
+        "/api/grade-grok": lambda h, b, s: h.grade(s("class"), s("source"), s("kind"), b, ask_grok),
         "/api/delete": lambda h, b, s: h.delete(s("class"), s("path")),
         "/api/score": lambda h, b, s: h.score(s("class"), s("source"), b.get("ok") is True, b),
     }
@@ -289,7 +293,7 @@ class Handler(SimpleHTTPRequestHandler):
             review(m, source, ok, date.today())
             rf.write_text(json.dumps(m, indent=1))
 
-    def grade(self, slug, source, kind, b):  # typed quiz answer, blank-page recall, or summary -> one Claude call
+    def grade(self, slug, source, kind, b, ai=None):  # typed quiz answer, blank-page recall, or summary -> one AI call
         if not find_class(self.root, slug):
             return self.fail(404, "No such class")
         text = str(b.get("text", "")).strip()[:8000]
@@ -306,7 +310,7 @@ WIKI PAGE ({source}):
 
 ETHAN WROTE:
 {text}"""
-        r = ask(prompt)
+        r = (ai or ask)(prompt)
         if isinstance(r, tuple):
             return self.fail(*r)
         m = re.match(r"\s*VERDICT:\s*(right|wrong)\s*", r, re.I)
@@ -467,6 +471,23 @@ def ask(prompt):
         return 504, "Claude took too long. Try again."
     if r.returncode or not r.stdout.strip():
         return 502, (r.stderr or r.stdout).strip()[-300:] or "Claude stopped without an answer. Try again."
+    return r.stdout.strip()
+
+
+def ask_grok(prompt):
+    """One Grok turn on your Grok plan -> answer text, or (status, error). Empty temp folder, no tools, no XAI_API_KEY."""
+    env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
+    with tempfile.TemporaryDirectory(prefix="wiki-grok-") as d:
+        f = Path(d) / "prompt.txt"
+        f.write_text(prompt)
+        try:
+            r = subprocess.run(GROK + [str(f)], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, cwd=d, timeout=180)
+        except subprocess.TimeoutExpired:
+            return 504, "Grok took too long. Try again."
+        except OSError:
+            return 502, "Grok is not installed on this Mac."
+    if r.returncode or not r.stdout.strip():
+        return 502, (r.stderr or r.stdout).strip()[-300:] or "Grok stopped without an answer. Try again."
     return r.stdout.strip()
 
 
